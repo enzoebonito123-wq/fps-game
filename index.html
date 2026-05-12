@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FPS ARENA 3D - BATALHA MULTIPLAYER</title>
+    <style>
+        * { margin: 0; padding: 0; overflow: hidden; }
+        body { 
+            font-family: 'Courier New', monospace; 
+            background: #000; 
+            color: #0f0;
+            cursor: none;
+        }
+        
+        #gameContainer {
+            position: relative; width: 100vw; height: 100vh;
+        }
+        
+        #ui {
+            position: absolute; top: 0; left: 0; z-index: 100;
+            pointer-events: none;
+        }
+        
+        #hud {
+            position: absolute; top: 20px; left: 20px;
+            background: rgba(0,0,0,0.8); padding: 15px;
+            border: 2px solid #0f0; border-radius: 5px;
+            font-size: 14px; line-height: 1.4;
+        }
+        
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px; margin: -10px 0 0 -10px;
+            border: 2px solid #0f0; border-radius: 50%;
+            box-shadow: 0 0 10px #0f0;
+            transition: all 0.1s;
+        }
+        
+        #crosshair.hit { transform: scale(1.5); background: #f00; }
+        
+        #countdown {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 120px; font-weight: bold;
+            text-shadow: 0 0 30px #0f0; color: #0f0;
+            pointer-events: none;
+        }
+        
+        #shop {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%); width: 400px;
+            background: rgba(0,20,0,0.95); padding: 25px;
+            border: 3px solid #0f0; border-radius: 10px;
+            display: none;
+        }
+        
+        .shop-item {
+            display: flex; justify-content: space-between;
+            padding: 10px; margin: 5px 0;
+            background: rgba(0,255,0,0.1); cursor: pointer;
+            border-radius: 5px; transition: all 0.2s;
+        }
+        
+        .shop-item:hover { background: rgba(0,255,0,0.3); }
+        .shop-item.afford { box-shadow: 0 0 15px #0f0; }
+        .shop-item.cant-afford { opacity: 0.5; }
+        
+        #killfeed {
+            position: absolute; top: 100px; right: 20px;
+            max-height: 200px; overflow-y: auto;
+        }
+        
+        .kill { 
+            padding: 5px; margin: 2px 0; 
+            background: rgba(255,0,0,0.8); 
+            border-radius: 3px; font-size: 12px;
+        }
+        
+        #minimap {
+            position: absolute; top: 20px; right: 20px;
+            width: 150px; height: 150px;
+            background: rgba(0,0,0,0.8); border: 2px solid #0f0;
+            border-radius: 50%;
+        }
+        
+        .pointer { cursor: pointer; pointer-events: all; }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <!-- UI -->
+        <div id="ui">
+            <div id="hud">
+                <div>❤️ <span id="health">100</span>/100</div>
+                <div>💰 <span id="money">2000</span></div>
+                <div>K/D: <span id="kd">0/0</span></div>
+                <div>⚡ <span id="weapon">Pistola</span></div>
+                <div>⏱️ <span id="timer">--</span></div>
+            </div>
+            
+            <div id="crosshair"></div>
+            
+            <div id="countdown"></div>
+            
+            <div id="shop" class="pointer">
+                <h3>🏪 LOJA - 5s para comprar!</h3>
+                <div>💰 <span id="shopMoney">2000</span></div>
+                <hr>
+                <div class="shop-item" data-weapon="pistol" data-cost="400">🔫 PISTOLA - $400</div>
+                <div class="shop-item" data-weapon="ak47" data-cost="2700">🔫 AK47 - $2700</div>
+                <div class="shop-item" data-weapon="m4" data-cost="3100">🔫 M4A4 - $3100</div>
+                <div class="shop-item" data-weapon="shotgun" data-cost="1700">🔫 Shotgun - $1700</div>
+                <div class="shop-item" data-weapon="sniper" data-cost="4750">🔫 Sniper - $4750</div>
+                <div class="shop-item" data-weapon="c4" data-cost="1500">💣 C4 - $1500</div>
+                <button onclick="closeShop()" style="margin-top:15px;padding:10px;background:#0f0;color:#000;border:none;border-radius:5px;cursor:pointer;">COMEÇAR ROUND</button>
+            </div>
+            
+            <div id="killfeed"></div>
+            <canvas id="minimap"></canvas>
+        </div>
+    </div>
+
+    <!-- Scripts CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/cannon@0.6.2/build/cannon.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+
+    <script>
+        // 🎮 GAME STATE
+        let gameState = {
+            health: 100,
+            money: 2000,
+            kills: 0, deaths: 0,
+            weapon: 'pistol',
+            roundTime: 120,
+            roundActive: false,
+            countdown: 0,
+            shopOpen: true,
+            players: []
+        };
+
+        // 🌍 3D SCENE
+        let scene, camera, renderer, world, controls;
+        let playerBody, enemies = [];
+        let bullets = [], bulletSpeed = 0;
+
+        // 🎵 AUDIO CONTEXT
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        init();
+        animate();
+
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0x000000, 10, 100);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 1.6, 0);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('gameContainer').appendChild(renderer.domElement);
+
+            // Physics World
+            world = new CANNON.World();
+            world.gravity.set(0, -9.82, 0);
+            world.broadphase = new CANNON.NaiveBroadphase();
+
+            // Controls
+            controls = new THREE.PointerLockControls(camera, renderer.domElement);
+            scene.add(controls.getObject());
+
+            renderer.domElement.addEventListener('click', () => {
+                if (!controls.isLocked) controls.lock();
+            });
+
+            setupMap();
+            setupPlayer();
+            setupLighting();
+            setupEnemies();
+            setupInputs();
+            startCountdown();
+        }
+
+        function setupMap() {
+            // Floor
+            const floorGeo = new THREE.PlaneGeometry(100, 100);
+            const floorMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            const floorBody = new CANNON.Body({ mass: 0 });
+            floorBody.addShape(new CANNON.Plane());
+            floorBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+            world.add(floorBody);
+
+            // Walls & Boxes
+            const walls = [];
+            const wallPositions = [
+                [-50, 5, 0], [50, 5, 0], [0, 5, -50], [0, 5, 50],
+                [-20, 2, -20], [20, 2, -20], [-20, 2, 20], [20, 2, 20]
+            ];
+            
+            wallPositions.forEach(pos => {
+                const wallGeo = new THREE.BoxGeometry(1, 10, 20);
+                const wallMat = new THREE.MeshLambertMaterial({ color: 0x666666 });
+                const wall = new THREE.Mesh(wallGeo, wallMat);
+                wall.position.set(...pos);
+                wall.castShadow = true;
+                wall.receiveShadow = true;
+                scene.add(wall);
+
+                const wallBody = new CANNON.Body({ mass: 0 });
+                wallBody.addShape(new CANNON.Box(new CANNON.Vec3(0.5, 5, 10)));
+                wallBody.position.set(...pos);
+                world.add(wallBody);
+            });
+        }
+
+        function setupPlayer() {
+            playerBody = new CANNON.Body({ mass: 5 });
+            playerBody.addShape(new CANNON.Sphere(0.5));
+            playerBody.position.set(0, 2, 0);
+            playerBody.angularFactor = new CANNON.Vec3(0, 1, 0);
+            world.add(playerBody);
+
+            // Gun Model
+            const gunGeo = new THREE.CylinderGeometry(0.05, 0.1, 0.5);
+            const gunMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+            const gun = new THREE.Mesh(gunGeo, gunMat);
+            gun.rotation.z = Math.PI / 2;
+            gun.position.set(0.3, -0.3, -0.5);
+            camera.add(gun);
+        }
+
+        function setupLighting() {
+            const ambient = new THREE.AmbientLight(0x404040, 0.4);
+            scene.add(ambient);
+
+            const directional = new THREE.DirectionalLight(0xffffff, 0.8);
+            directional.position.set(10, 20, 5);
+            directional.castShadow = true;
+            directional.shadow.mapSize.width = 2048;
+            directional.shadow.mapSize.height = 2048;
+            scene.add(directional);
+        }
+
+        function setupEnemies() {
+            for (let i = 0; i < 5; i++) {
+                const enemy = {
+                    mesh: new THREE.Mesh(
+                        new THREE.CapsuleGeometry(0.3, 1.5),
+                        new THREE.MeshLambertMaterial({ color: 0xff4444 })
+                    ),
+                    body: new CANNON.Body({ mass: 1 }),
+                    health: 100,
+                    ai: { target: new THREE.Vector3() }
+                };
+                
+                enemy.mesh.position.set(
+                    (Math.random() - 0.5) * 80,
+                    1,
+                    (Math.random() - 0.5) * 80
+                );
+                enemy.body.addShape(new CANNON.Cylinder(0.3, 0.3, 1.8, 16));
+                enemy.body.position.copy(enemy.mesh.position);
+                enemy.body.angularFactor = new CANNON.Vec3(0, 1, 0);
+                
+                scene.add(enemy.mesh);
+                world.add(enemy.body);
+                enemies.push(enemy);
+            }
+        }
+
+        function setupInputs() {
+            const keys = {};
+            
+            document.addEventListener('keydown', (e) => {
+                keys[e.code] = true;
+                if (e.code === 'KeyQ') openShop();
+                if (e.code === 'Digit1') buyWeapon('pistol', 400);
+                if (e.code === 'Digit2') buyWeapon('ak47', 2700);
+            });
+            
+            document.addEventListener('keyup', (e) => keys[e.code] = false);
+            
+            // Mouse Shoot
+            document.addEventListener('mousedown', shoot);
+            
+            // Shop clicks
+            document.querySelectorAll('.shop-item').forEach(item => {
+                item.addEventListener('click', () => {
+                    const weapon = item.dataset.weapon;
+                    const cost = parseInt(item.dataset.cost);
+                    buyWeapon(weapon, cost);
+                });
+            });
+        }
+
+        function shoot() {
+            if (!gameState.roundActive) return;
+            
+            playSound(800, 0.1);
+            const bullet = {
+                mesh: new THREE.Mesh(
+                    new THREE.SphereGeometry(0.05),
+                    new THREE.MeshBasicMaterial({ color: 0xffff00 })
+                ),
+                velocity: new THREE.Vector3(),
+                life: 2
+            };
+            
+            bullet.mesh.position.copy(camera.position);
+            camera.getWorldDirection(bullet.velocity);
+            bullet.velocity.multiplyScalar(bulletSpeed || 30);
+            
+            scene.add(bullet.mesh);
+            bullets.push(bullet);
+            
+            document.getElementById('crosshair').classList.add('hit');
+            setTimeout(() => document.getElementById('crosshair').classList.remove('hit'), 100);
+        }
+
+        function buyWeapon(name, cost) {
+            if (gameState.money >= cost) {
+                gameState.money -= cost;
+                gameState.weapon = name;
+                if (name === 'ak47') bulletSpeed = 40;
+                else if (name === 'sniper') bulletSpeed = 80;
+                else bulletSpeed = 30;
+                
+                updateUI();
+                playSound(600, 0.05);
+            }
+        }
+
+        function openShop() {
+            gameState.shopOpen = true;
+            document.getElementById('shop').style.display = 'block';
+            document.getElementById('shopMoney').textContent = gameState.money;
+            updateShopAffordability();
+        }
+
+        function closeShop() {
+            gameState.shopOpen = false;
+            document.getElementById('shop').style.display = 'none';
+            gameState.roundActive = true;
+        }
+
+        function updateShopAffordability() {
+            document.querySelectorAll('.shop-item').forEach(item => {
+                const cost = parseInt(item.dataset.cost);
+                if (gameState.money >= cost) {
+                    item.classList.add('afford');
+                    item.classList.remove('cant-afford');
+                } else {
+                    item.classList.add('cant-afford');
+                    item.classList.remove('afford');
+                }
+            });
+        }
+
+        function startCountdown() {
+            gameState.countdown = 5;
+            const countdownEl = document.getElementById('countdown');
+            const interval = setInterval(() => {
+                gameState.countdown--;
+                countdownEl.textContent = gameState.countdown;
+                playSound(200 + gameState.countdown * 100, 0.3);
+                
+                if (gameState.countdown <= 0) {
+                    clearInterval(interval);
+                    countdownEl.style.display = 'none';
+                    closeShop();
+                }
+            }, 1000);
+        }
+
+        function updatePlayer() {
+            const speed = 10;
+            const velocity = new CANNON.Vec3();
+            
+            if (keys['KeyW']) velocity.z -= speed;
+            if (keys['KeyS']) velocity.z += speed;
+            if (keys['KeyA']) velocity.x -= speed;
+            if (keys['KeyD']) velocity.x += speed;
+            if (keys['Space'] && playerBody.position.y < 2) {
+                playerBody.velocity.y = 8;
+            }
+            
+            playerBody.velocity.x = velocity.x;
+            playerBody.velocity.z = velocity.z;
+            
+            camera.position.copy(playerBody.position);
+            camera.position.y += 1.6;
+        }
+
+        function updateEnemies() {
+            enemies.forEach(enemy => {
+                // Simple AI - move towards player
+                const dir = new THREE.Vector3().subVectors(
+                    playerBody.position, 
+                    enemy.body.position
+                ).normalize();
+                
+                enemy.body.velocity.x = dir.x * 3;
+                enemy.body.velocity.z = dir.z * 3;
+                
+                enemy.mesh.position.copy(enemy.body.position);
+                enemy.mesh.lookAt(playerBody.position);
+            });
+        }
+
+        function updateBullets() {
+            bullets = bullets.filter(bullet => {
+                bullet.velocity.multiplyScalar(0.98);
+                bullet.mesh.position.add(bullet.velocity.clone().multiplyScalar(0.016));
+                bullet.life -= 0.016;
+                
+                // Check enemy collision
+                enemies.forEach((enemy, i) => {
+                    if (bullet.mesh.position.distanceTo(enemy.mesh.position) < 1) {
+                        enemy.health -= 30;
+                        scene.remove(bullet.mesh);
+                        
+                        if (enemy.health <= 0) {
+                            scene.remove(enemy.mesh);
+                            world.remove(enemy.body);
+                            enemies.splice(i, 1);
+                            gameState.kills++;
+                            addKillfeed('Você matou Enemy #' + (i+1));
+                            gameState.money += 125;
+                        }
+                        return false;
+                    }
+                });
+                
+                if (bullet.life <= 0) {
+                    scene.remove(bullet.mesh);
+                    return false;
+                }
+                return true;
+            });
+        }
+
+        function updateHealth() {
+            if (gameState.health <= 0) {
+                gameState.deaths++;
+                gameState.health = 100;
+                playerBody.position.set(0, 2, 0);
+                playSound(100, 0.5);
+            }
+            
+            // Regen
+            if (gameState.health < 100) gameState.health += 0.2;
+        }
+
+        function updateRound() {
+            if (!gameState.roundActive) return;
+            
+            gameState.roundTime -= 0.016;
+            if (gameState.roundTime <= 0) {
+                gameState.roundActive = false;
+                gameState.money += 2000;
+                startNewRound();
+            }
+        }
+
+        function startNewRound() {
+            setTimeout(() => {
+                gameState.roundTime = 120;
+                gameState.roundActive = true;
+                setupEnemies(); // Respawn enemies
+                startCountdown();
+            }, 3000);
+        }
+
+        function addKillfeed(text) {
+            const kill = document.createElement('div');
+            kill.className = 'kill';
+            kill.textContent = text;
+            document.getElementById('killfeed').appendChild(kill);
+            setTimeout(() => kill.remove(), 5000);
+        }
+
+        function updateUI() {
+            document.getElementById('health').textContent = Math.floor(gameState.health);
+            document.getElementById('money').textContent = gameState.money;
+            document.getElementById('kd').textContent = `${gameState.kills}/${gameState.deaths}`;
+            document.getElementById('weapon').textContent = gameState.weapon.toUpperCase();
+            document.getElementById('timer').textContent = Math.floor(gameState.roundTime);
+            document.getElementById('shopMoney').textContent = gameState.money;
+            updateShopAffordability();
+        }
+
+        function playSound(frequency, duration) {
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            oscillator.frequency.value = frequency;
+            oscillator.type = 'square';
+            
+            gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            
+            oscillator.start(audioCtx.currentTime);
+            oscillator.stop(audioCtx.currentTime + duration);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            world.step(1/60);
+            
+            if (controls.isLocked) {
+                updatePlayer();
+                updateEnemies();
+                updateBullets();
+                updateHealth();
+                updateRound();
+            }
+            
+            updateUI();
+            
+            renderer.render(scene, camera);
+        }
+
+        // Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Instructions
+        setTimeout(() => {
+            addKillfeed('WASD: Mover | CLICK: Atirar | Q: Loja | 1-6: Comprar rápido');
+        }, 1000);
+    </script>
+</body>
+</html>
